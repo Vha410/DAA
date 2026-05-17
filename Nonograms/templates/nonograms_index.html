@@ -1,0 +1,259 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Nonogram Solver Station</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;600&family=DM+Sans:wght@400;500;700&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="{{ url_for('Nonograms.static', filename='css/style.css') }}">
+</head>
+<body>
+
+<header>
+    <h1>NON<span>O</span>GRAM</h1>
+    <p>Logic Puzzle Game</p>
+</header>
+
+<div class="card">
+    <div class="toolbar">
+        <select id="size">
+            <option value="5">5 × 5</option>
+            <option value="10" selected>10 × 10</option>
+            <option value="15">15 × 15</option>
+            <option value="20">20 × 20</option>
+            <option value="25">25 × 25</option>
+        </select>
+        <button class="btn btn-gen" onclick="newGame()">⊞ Tạo đề mới</button>
+    </div>
+
+    <hr class="divider">
+
+    <div class="timer-row">
+        <div>
+            <div class="timer-label">Thời gian</div>
+            <div id="timer">00:00</div>
+        </div>
+    </div>
+
+    <div class="legend">
+        <span><div class="legend-swatch" style="background:var(--text);border-color:var(--text)"></div>Click trái: Tô đen</span>
+        <span><div class="legend-swatch"></div>Click phải: Đánh dấu ✕</span>
+    </div>
+
+    <div id="game-layout">
+        <div id="corner"></div>
+        <div id="col-clues"></div>
+        <div id="row-clues"></div>
+        <div id="grid"></div>
+    </div>
+
+    <div id="status">Nhấn "Tạo đề mới" để bắt đầu...</div>
+
+    <hr class="divider">
+
+    <div class="toolbar">
+        <button class="btn btn-undo"  id="btn-undo"  onclick="undo()"        disabled title="Ctrl+Z">↩ Hoàn tác</button>
+        <button class="btn btn-hint"  id="btn-hint"  onclick="getHint()"     disabled>💡 Gợi ý</button>
+        <button class="btn btn-check" id="btn-check" onclick="checkResult()" disabled>✓ Kiểm tra</button>
+        <button class="btn btn-solve" id="btn-solve" onclick="solveAll()"    disabled>
+            <span class="btn-label">Tự giải</span>
+            <div class="spinner"></div>
+        </button>
+    </div>
+</div>
+
+<div id="win-overlay">
+    <div class="modal">
+        <div style="font-size:3rem">🎉</div>
+        <h2>Xuất sắc!</h2>
+        <p>Bạn đã giải thành công bảng Nonogram!</p>
+        <div id="win-time">00:00</div>
+        <p style="font-family:'IBM Plex Mono',monospace;font-size:0.75rem">thời gian hoàn thành</p>
+        <button class="btn btn-gen" style="margin-top:8px" onclick="closeWin()">Chơi lại</button>
+    </div>
+</div>
+
+<script>
+    // Giữ nguyên phần Script cũ của bạn ở đây
+    let puzzle=null, userGrid=[], n=0, history=[], secondsElapsed=0, timerInterval=null, gameActive=false, isDragging=false, dragValue=null;
+
+    function startTimer(){clearInterval(timerInterval);secondsElapsed=0;updateTimerDisplay();timerInterval=setInterval(()=>{if(gameActive){secondsElapsed++;updateTimerDisplay();}},1000);}
+    function stopTimer(){clearInterval(timerInterval);}
+    function updateTimerDisplay(){const m=String(Math.floor(secondsElapsed/60)).padStart(2,'0'),s=String(secondsElapsed%60).padStart(2,'0');document.getElementById('timer').textContent=`${m}:${s}`;}
+    function fmtTime(sec){const m=String(Math.floor(sec/60)).padStart(2,'0'),s=String(sec%60).padStart(2,'0');return`${m}:${s}`;}
+
+    async function newGame(){
+        const size=parseInt(document.getElementById('size').value);
+        setStatus('Đang tạo đề...','info');
+        try{
+            const res=await fetch(`/nonograms/api/generate/${size}`);
+            puzzle=await res.json(); n=size;
+            userGrid=Array.from({length:n},()=>Array(n).fill(-1));
+            history=[]; gameActive=true;
+            startTimer(); buildGrid(); drawClues();
+            setStatus('Bắt đầu! Click trái = tô đen  |  Click phải = đánh dấu ✕','');
+            ['btn-hint','btn-check','btn-solve'].forEach(id=>document.getElementById(id).disabled=false);
+            document.getElementById('btn-undo').disabled=true;
+            document.getElementById('win-overlay').classList.remove('show');
+        }catch{setStatus('Lỗi kết nối server!','err');}
+    }
+
+    function buildGrid(){
+        const g = document.getElementById('grid');
+        const colClues = document.getElementById('col-clues');
+        g.innerHTML = '';
+        const gridStyle = `repeat(${n}, var(--cell))`;
+        g.style.gridTemplateColumns = gridStyle;
+        colClues.style.gridTemplateColumns = gridStyle;
+
+        for(let r=0; r<n; r++) {
+            for(let c=0; c<n; c++){
+                const cell = document.createElement('div');
+                cell.className = 'cell';
+                cell.id = `c-${r}-${c}`;
+                if((c+1)%5===0 && c<n-1) cell.classList.add('b-right');
+                if((r+1)%5===0 && r<n-1) cell.classList.add('b-bottom');
+
+                cell.addEventListener('mousedown',e=>{e.preventDefault();if(!gameActive)return;isDragging=true;dragValue=e.button===2?0:1;if(userGrid[r][c]===dragValue)dragValue=-1;applyCell(r,c,dragValue,true);});
+                cell.addEventListener('mouseover',()=>{if(!isDragging||!gameActive)return;applyCell(r,c,dragValue,false);});
+                cell.addEventListener('contextmenu',e=>e.preventDefault());
+                g.appendChild(cell);
+            }
+        }
+        document.addEventListener('mouseup',()=>{isDragging=false;dragValue=null;});
+    }
+
+    function applyCell(r,c,value,save){
+        if(userGrid[r][c]===value)return;
+        if(save)pushHistory();
+        userGrid[r][c]=value; renderCell(r,c); updateClueHighlights();
+    }
+    function renderCell(r,c){
+        const el=document.getElementById(`c-${r}-${c}`);if(!el)return;
+        el.classList.remove('filled','marked','hint-cell','wrong-cell');
+        if(userGrid[r][c]===1)el.classList.add('filled');
+        else if(userGrid[r][c]===0)el.classList.add('marked');
+    }
+    function renderAll(){for(let r=0;r<n;r++)for(let c=0;c<n;c++)renderCell(r,c);updateClueHighlights();}
+
+    function drawClues(){
+        const rd=document.getElementById('row-clues'),cd=document.getElementById('col-clues');
+        rd.innerHTML='';cd.innerHTML='';
+        puzzle.rc.forEach((clue,r)=>{const d=document.createElement('div');d.className='clue-row';d.id=`rc-${r}`;clue.forEach(num=>{const sp=document.createElement('span');sp.textContent=num;d.appendChild(sp);});rd.appendChild(d);});
+        puzzle.cc.forEach((clue,c)=>{const d=document.createElement('div');d.className='clue-col';d.id=`cc-${c}`;clue.forEach(num=>{const sp=document.createElement('span');sp.textContent=num;d.appendChild(sp);});cd.appendChild(d);});
+    }
+    function lineComplete(line,clue){
+        if(clue[0]===0)return line.every(v=>v!==1);
+        const runs=[];let cnt=0;
+        for(const v of line){if(v===1)cnt++;else{if(cnt>0)runs.push(cnt);cnt=0;}}
+        if(cnt>0)runs.push(cnt);
+        return JSON.stringify(runs)===JSON.stringify(clue);
+    }
+    function updateClueHighlights(){
+        if(!puzzle)return;
+        for(let r=0;r<n;r++){const el=document.getElementById(`rc-${r}`);if(el)el.classList.toggle('clue-done',lineComplete(userGrid[r],puzzle.rc[r]));}
+        for(let c=0;c<n;c++){const col=userGrid.map(row=>row[c]);const el=document.getElementById(`cc-${c}`);if(el)el.classList.toggle('clue-done',lineComplete(col,puzzle.cc[c]));}
+    }
+
+    function pushHistory(){history.push(userGrid.map(row=>[...row]));if(history.length>200)history.shift();document.getElementById('btn-undo').disabled=false;}
+    function undo(){if(!history.length)return;userGrid=history.pop();if(!history.length)document.getElementById('btn-undo').disabled=true;renderAll();setStatus('Đã hoàn tác.','');}
+
+    async function getHint(){
+        if(!puzzle||!gameActive)return;
+        setStatus('Đang tính gợi ý...','info');
+        try{
+            const res=await fetch('/nonograms/api/hint',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({size:n,rc:puzzle.rc,cc:puzzle.cc,current:userGrid})});
+            const data=await res.json();
+            if(!data.hint){setStatus('Không còn ô nào trống!','ok');return;}
+            const{r,c,v}=data.hint;
+            pushHistory(); userGrid[r][c]=v;
+            const el=document.getElementById(`c-${r}-${c}`);
+            if(el){el.classList.remove('filled','marked');if(v===1)el.classList.add('filled');el.classList.add('hint-cell');setTimeout(()=>el.classList.remove('hint-cell'),700);}
+            updateClueHighlights();
+            setStatus(`Gợi ý: ô (${r+1}, ${c+1}) → ${v===1?'■ Tô đen':'□ Để trống'}`,'info');
+            checkAutoWin();
+        }catch{setStatus('Lỗi khi lấy gợi ý!','err');}
+    }
+
+    function checkResult(){
+        if(!puzzle||!gameActive)return;
+        const sol=puzzle.solution;let errors=0,empty=0;
+        for(let r=0;r<n;r++)for(let c=0;c<n;c++){
+            const el=document.getElementById(`c-${r}-${c}`);el.classList.remove('wrong-cell');
+            if(userGrid[r][c]===-1){empty++;continue;}
+            if((userGrid[r][c]===1)!==(sol[r][c]===1)){errors++;el.classList.add('wrong-cell');setTimeout(()=>el.classList.remove('wrong-cell'),500);}
+        }
+        if(errors===0&&empty===0)winGame();
+        else if(errors===0)setStatus(`✓ Không có ô sai! Còn ${empty} ô chưa điền.`,'ok');
+        else setStatus(`✗ ${errors} ô sai${empty?` · ${empty} ô trống`:'.'}`,'err');
+    }
+    function checkAutoWin(){
+        if(!puzzle)return;
+        const sol=puzzle.solution;
+        for(let r=0;r<n;r++)for(let c=0;c<n;c++)if(userGrid[r][c]!==sol[r][c])return;
+        winGame();
+    }
+
+    async function solveAll(){
+        if(!puzzle)return;
+        const btn=document.getElementById('btn-solve');
+        btn.classList.add('spinning');btn.disabled=true;
+        setStatus('Đang giải...','info');
+        try{
+            const res=await fetch('/nonograms/api/solve',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({size:n,rc:puzzle.rc,cc:puzzle.cc})});
+            const data=await res.json();
+            btn.classList.remove('spinning');btn.disabled=false;
+            if(!data.solution){setStatus('Không tìm được lời giải!','err');return;}
+            pushHistory();
+            for(let r=0;r<n;r++)for(let c=0;c<n;c++)userGrid[r][c]=data.solution[r][c];
+            renderAll();setStatus(`⚡ Giải xong trong ${data.time} ms`,'info');winGame();
+        }catch{btn.classList.remove('spinning');btn.disabled=false;setStatus('Lỗi kết nối!','err');}
+    }
+
+    function winGame() {
+    gameActive = false;
+    stopTimer();
+
+    // 1. Cập nhật trạng thái thành banner chúc mừng ngay dưới bảng
+    const statusEl = document.getElementById('status');
+    const timeFinish = fmtTime(secondsElapsed);
+
+    statusEl.className = 'win-banner'; // Đổi class để hiện màu xanh rực rỡ
+    statusEl.innerHTML = `🎉 XUẤT
+    SẮC
+    !Bạn
+    đã
+    hoàn
+    thành
+    trong ${timeFinish}.
+    <br>
+        <button class="btn btn-gen" style="margin-top:8px; background: white; color: var(--green); border: none;"
+                onclick="newGame()">Chơi ván mới
+        </button>
+        `;
+
+        // 2. Thêm hiệu ứng lung linh cho các ô đã tô màu
+        for (let r = 0; r < n; r++) {
+        for (let c = 0; c < n; c++) {
+        const el = document.getElementById(`c-${r}-${c}`);
+        if (userGrid[r][c] === 1) {
+        el.style.backgroundColor = 'var(--green)'; // Chuyển các ô đen thành xanh lá
+        el.classList.add('win-effect');
+    }
+    }
+    }
+
+        // 3. Vô hiệu hóa các nút chức năng để tránh lỗi
+        document.getElementById('btn-hint').disabled = true;
+        document.getElementById('btn-check').disabled = true;
+        document.getElementById('btn-undo').disabled = true;
+        }
+    function closeWin(){document.getElementById('win-overlay').classList.remove('show');}
+    function setStatus(msg,type=''){const el=document.getElementById('status');el.textContent=msg;el.className=type;}
+
+    document.addEventListener('keydown',e=>{if((e.ctrlKey||e.metaKey)&&e.key==='z'){e.preventDefault();undo();}});
+    document.getElementById('grid').addEventListener('contextmenu',e=>e.preventDefault());
+</script>
+</body>
+</html>

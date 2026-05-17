@@ -1,0 +1,285 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+    <meta charset="UTF-8">
+    <title>Minesweeper </title>
+    <link rel="stylesheet" href="{{ url_for('MineSweeper.static', filename='css/style.css') }}">
+</head>
+<body>
+
+    <div class="main-header project-title">
+        <h1>MINESWEEPER</h1>
+        <p class="subtitle">Logic Puzzle Game</p>
+    </div>
+
+    <div class="game-container">
+
+        <div class="control-panel">
+
+            <div class="stats-row">
+                <span id="mine-count" class="stat-item text-left">🚩 000</span>
+                <div class="face-btn" id="face-btn" onclick="initGame()">🙂</div>
+                <span id="timer" class="stat-item text-right">🕒 000</span>
+            </div>
+
+            <div class="buttons-row">
+                <div class="btn-group">
+                    <select id="level" onchange="initGame()">
+                        <option value="9,9,10">Dễ (9x9)</option>
+                        <option value="16,16,40">Vừa (16x16)</option>
+                        <option value="16,30,99" selected>Khó (16x30)</option>
+                    </select>
+                    <button onclick="initGame()">Làm mới</button>
+                    <button onclick="getHint()">Gợi ý</button>
+                    <button onclick="openRulesModal()">Luật chơi</button>
+                    <button id="ai-solve-btn" onclick="toggleAutoSolve()">Giải tự động</button>
+                </div>
+            </div>
+        </div>
+
+        <div id="board-wrapper">
+            <div id="board"></div>
+        </div>
+    </div>
+
+    <div id="rules-modal" class="modal">
+        <div class="modal-content">
+            <span class="close-btn" onclick="closeRulesModal()">&times;</span>
+            <h3>📜 Hướng dẫn cách chơi</h3>
+            <div class="modal-body">
+                <p>Luật chơi Minesweeper rất đơn giản. Bàn cờ được chia thành các ô vuông với các quả mìn được sắp xếp ngẫu nhiên.</p>
+                <ul>
+                    <li><strong>Mục tiêu:</strong> Để chiến thắng, bạn cần phải mở được toàn bộ các ô trống không chứa mìn trên bàn cờ.</li>
+                    <li><strong>Con số trên ô:</strong> Khi mở một ô an toàn, con số hiển thị chính là số lượng quả mìn nằm trong các ô xung quanh (tiếp giáp) với ô đó.</li>
+                    <li><strong>Cắm cờ (Flag):</strong> Sử dụng <strong>chuột phải</strong> vào các ô bạn nghi ngờ có mìn để đánh dấu lại bằng một lá cờ 🚩, tránh click nhầm.</li>
+                </ul>
+            </div>
+        </div>
+    </div>
+
+    <div id="game-status" style="display: none;"></div>
+
+    <script>
+        let isGameOver = false;
+        let isSolving = false;
+        let timerInterval;
+        let seconds = 0;
+        let totalMines = 0; // Biến lưu tổng số mìn ban đầu để tính toán đếm ngược
+
+        const URL_INIT = "{{ url_for('MineSweeper.init') }}";
+        const URL_PROBE = "{{ url_for('MineSweeper.probe') }}";
+        const URL_FLAG = "{{ url_for('MineSweeper.flag') }}";
+        const URL_HINT = "{{ url_for('MineSweeper.hint') }}";
+
+        // Hàm điều khiển Pop-up đóng mở luật chơi
+        function openRulesModal() {
+            document.getElementById('rules-modal').style.display = 'block';
+        }
+
+        function closeRulesModal() {
+            document.getElementById('rules-modal').style.display = 'none';
+        }
+
+        window.onclick = function(event) {
+            const modal = document.getElementById('rules-modal');
+            if (event.target == modal) {
+                modal.style.display = 'none';
+            }
+        }
+
+        // Hàm cập nhật số lượng hiển thị đếm ngược cờ/mìn dựa vào số ô có class flagged
+        function updateMineCounter() {
+            const flaggedCount = document.querySelectorAll('.cell.flagged').length;
+            const remaining = totalMines - flaggedCount;
+            // Cho phép hiển thị số âm nếu cắm cờ quá số lượng mìn
+            if (remaining >= 0) {
+                document.getElementById('mine-count').innerText = "🚩 " + remaining.toString().padStart(3, '0');
+            } else {
+                document.getElementById('mine-count').innerText = "🚩 -" + Math.abs(remaining).toString().padStart(2, '0');
+            }
+        }
+
+        async function initGame() {
+            isGameOver = false;
+            isSolving = false;
+            clearInterval(timerInterval);
+            timerInterval = null;
+            seconds = 0;
+
+            document.getElementById('timer').innerText = "🕒 000";
+            document.getElementById('face-btn').innerText = "🙂";
+
+            const statusEl = document.getElementById('game-status');
+            if (statusEl) statusEl.innerText = "ĐANG CHƠI";
+
+            const [r, c, m] = document.getElementById('level').value.split(',').map(Number);
+            totalMines = m; // Lưu số lượng mìn của màn chơi vào biến toàn cục
+            document.getElementById('mine-count').innerText = "🚩 " + m.toString().padStart(3, '0');
+
+            await fetch(URL_INIT, {
+                method: 'POST',
+                headers: {'Content-Type': 'application/json'},
+                body: JSON.stringify({rows: r, cols: c, mines: m})
+            });
+
+            renderGrid(r, c);
+        }
+
+        function renderGrid(rows, cols) {
+            const board = document.getElementById('board');
+            board.style.gridTemplateColumns = `repeat(${cols}, var(--cell-size))`;
+            board.innerHTML = '';
+
+            for (let r = 0; r < rows; r++) {
+                for (let c = 0; c < cols; c++) {
+                    const cell = document.createElement('div');
+                    cell.className = 'cell';
+                    cell.id = `c-${r}-${c}`;
+
+                    cell.onclick = () => {
+                        if (isGameOver || isSolving) return;
+                        if (cell.className.includes('revealed-')) {
+                            handleChording(r, c);
+                        } else {
+                            handleProbe(r, c);
+                        }
+                    };
+
+                    // SỬA ĐỔI CHUỘT PHẢI: Đồng bộ trạng thái cờ lên cả Backend Flask và cập nhật bộ đếm
+                    cell.oncontextmenu = async (e) => {
+                        e.preventDefault();
+                        if (isGameOver || isSolving || cell.className.includes('revealed-')) return;
+
+                        cell.classList.toggle('flagged');
+                        updateMineCounter(); // Cập nhật lại số lượng đếm ngược ngay lập tức trên UI
+
+                        // Gửi dữ liệu cờ về Server Flask để đồng bộ bộ giải thuật toán CSP
+                        await fetch(URL_FLAG, {
+                            method: 'POST',
+                            headers: {'Content-Type': 'application/json'},
+                            body: JSON.stringify({r, c})
+                        });
+                    };
+                    board.appendChild(cell);
+                }
+            }
+        }
+
+        async function handleProbe(r, c) {
+            if (isGameOver) return;
+            const cell = document.getElementById(`c-${r}-${c}`);
+            if (cell.classList.contains('flagged')) return;
+
+            if (!timerInterval) {
+                timerInterval = setInterval(() => {
+                    seconds++;
+                    document.getElementById('timer').innerText = "🕒 " + seconds.toString().padStart(3, '0');
+                }, 1000);
+            }
+
+            const res = await fetch(URL_PROBE, {
+                method: 'POST',
+                headers: {'Content-Type': 'application/json'},
+                body: JSON.stringify({r, c})
+            });
+            const data = await res.json();
+
+            updateUI(data.board);
+
+            if (data.game_over) {
+                isGameOver = true;
+                clearInterval(timerInterval);
+                const statusEl = document.getElementById('game-status');
+                if (data.won) {
+                    document.getElementById('face-btn').innerText = "😎";
+                    if (statusEl) statusEl.innerText = "CHIẾN THẮNG";
+                } else {
+                    document.getElementById('face-btn').innerText = "😵";
+                    if (statusEl) statusEl.innerText = "THUA CUỘC";
+                    if (data.mines) {
+                        data.mines.forEach(([mr, mc]) => {
+                            const mCell = document.getElementById(`c-${mr}-${mc}`);
+                            if (!mCell.classList.contains('flagged')) mCell.classList.add('mine');
+                        });
+                    }
+                    document.getElementById(`c-${r}-${c}`).className = 'cell exploded';
+                }
+            }
+        }
+
+        function updateUI(matrix) {
+            matrix.forEach((row, r) => {
+                row.forEach((val, c) => {
+                    if (val >= 0) {
+                        const el = document.getElementById(`c-${r}-${c}`);
+                        el.className = `cell revealed-${val}`;
+                    }
+                });
+            });
+        }
+
+        async function handleChording(r, c) {
+            const cell = document.getElementById(`c-${r}-${c}`);
+            const match = cell.className.match(/revealed-(\d)/);
+            if (!match) return;
+            const val = parseInt(match[1]);
+            if (val === 0) return;
+
+            let flags = 0;
+            let targets = [];
+
+            for (let dr = -1; dr <= 1; dr++) {
+                for (let dc = -1; dc <= 1; dc++) {
+                    if (dr === 0 && dc === 0) continue;
+                    const nr = r + dr, nc = c + dc;
+                    const nb = document.getElementById(`c-${nr}-${nc}`);
+                    if (nb) {
+                        if (nb.classList.contains('flagged')) flags++;
+                        else if (!nb.className.includes('revealed-')) targets.push({r: nr, c: nc});
+                    }
+                }
+            }
+
+            if (flags === val && targets.length > 0) {
+                for (let t of targets) await handleProbe(t.r, t.c);
+            }
+        }
+
+        async function getHint() {
+            const res = await fetch(URL_HINT);
+            const data = await res.json();
+            const el = document.getElementById(`c-${data.r}-${data.c}`);
+            el.classList.add('hint-active');
+            setTimeout(() => el.classList.remove('hint-active'), 800);
+        }
+
+        async function toggleAutoSolve() {
+            if (isGameOver) return;
+            isSolving = !isSolving;
+            const btn = document.getElementById('ai-solve-btn');
+            btn.innerText = isSolving ? "Dừng AI" : "Giải tự động";
+            while(isSolving && !isGameOver) {
+                const res = await fetch(URL_HINT);
+                const data = await res.json();
+                if (data.type === 'mine') {
+                    const mCell = document.getElementById(`c-${data.r}-${data.c}`);
+                    if (!mCell.classList.contains('flagged')) {
+                        mCell.classList.add('flagged');
+                        updateMineCounter(); // Cập nhật số lượng đếm ngược khi AI tự cắm cờ
+                    }
+                    await fetch(URL_FLAG, {
+                        method: 'POST',
+                        headers: {'Content-Type': 'application/json'},
+                        body: JSON.stringify({r: data.r, c: data.c})
+                    });
+                } else {
+                    await handleProbe(data.r, data.c);
+                }
+                await new Promise(r => setTimeout(r, 80));
+            }
+        }
+
+        window.onload = initGame;
+    </script>
+</body>
+</html>

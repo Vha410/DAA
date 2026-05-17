@@ -1,0 +1,30 @@
+# Biên dịch (Compiled files)
+*.o
+*.obj
+*.exe
+*.out
+*.app
+
+# Thư mục build và IDE
+.vscode/
+.vs/
+bin/
+obj/
+build/
+dist/
+
+# File dữ liệu tạm thời
+*.log
+*.tmp
+*.bak
+
+# Hệ điều hành
+.DS_Store
+Thumbs.db
+
+# Các file báo cáo tạm (nếu soạn bằng LaTeX)
+*.aux
+*.fdb_latexmk
+*.fls
+*.gz
+*.toc
